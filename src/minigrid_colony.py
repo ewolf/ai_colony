@@ -1,6 +1,7 @@
 """
 """
 import ast
+import re
 import colony
 
 DIRECTIONS = ["east", "south", "west", "north"]  # MiniGrid's state["direction"] 0..3
@@ -69,6 +70,28 @@ reply:
 """
 
 
+def parse_list_reply(reply):
+    """Pull a Python list out of an LLM reply, or return None if there isn't one.
+
+    Copes with a <think>...</think> block before the answer, a ```python code fence,
+    and prose around the list. Parsed as Python, not JSON, so int dict keys stay ints.
+    """
+    text = reply.split("</think>")[-1].strip()
+    text = re.sub(r"^```\w*\s*|\s*```$", "", text).strip()
+    candidates = [text]
+    start, end = text.find("["), text.rfind("]")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for candidate in candidates:
+        try:
+            value = ast.literal_eval(candidate)
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            continue
+        if isinstance(value, list):
+            return value
+    return None
+
+
 class minigrid_colony(colony.colony):
     def __init__(self):
         super().__init__()
@@ -82,11 +105,12 @@ class minigrid_colony(colony.colony):
         user = (f"facing: {DIRECTIONS[state['direction']]}\n"
                 f"image: {str(img).replace(' ', '')}")
         reply = self.prompt(user, system=SEE_SYSTEM, max_new_tokens=512)
-        try:
-            return ast.literal_eval(reply)  # dict keys are ints, so parse as Python, not JSON
-        except (ValueError, SyntaxError):
-            return reply
+        things = parse_list_reply(reply)
+        return reply if things is None else things
 
     def act(self, state):
         things = self.see(state)
+
+        # TODO: use these things to update or fill attention channels
+        
         # TODO: choose an action (0-6) from `things` and return it
